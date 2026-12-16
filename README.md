@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ERP Quick Inspector
 
 Aplicación web de consulta de solo lectura para técnicos y soporte. Un Worker
