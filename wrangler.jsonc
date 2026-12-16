@@ -1,0 +1,77 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "erp-quick-inspector-local",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-25",
+  "minify": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
+    "not_found_handling": "404-page"
+  },
+  "ratelimits": [
+    {
+      "name": "LOOKUP_LIMITER",
+      "namespace_id": "2026102501",
+      "simple": { "limit": 30, "period": 60 }
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "erp-quick-inspector-auth",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "development",
+    "LOCAL_DEV_AUTH": "true",
+    "LOCAL_DEV_EMAIL": "tecnico@example.test",
+    "ERP_ALLOW_INSECURE_HTTP": "false",
+    "ERP_SCHEMA_CONFIRMED": "false",
+    "ACCESS_TEAM_DOMAIN": "your-team.cloudflareaccess.com",
+    "ACCESS_AUD": "configure-before-deploy",
+    "INSPECTOR_ALLOWED_EMAILS": "",
+    "INSPECTOR_ALLOWED_GROUPS": "",
+    "INSPECTOR_ADMIN_GROUPS": ""
+  },
+  "env": {
+    "production": {
+      "name": "erp-quick-inspector",
+      "workers_dev": true,
+      "assets": {
+        "directory": "./public",
+        "binding": "ASSETS",
+        "run_worker_first": ["/api/*"],
+        "not_found_handling": "404-page"
+      },
+      "ratelimits": [
+        {
+          "name": "LOOKUP_LIMITER",
+          "namespace_id": "2026102502",
+          "simple": { "limit": 30, "period": 60 }
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "AUTH_DB",
+          "database_name": "erp-quick-inspector-auth",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "vars": {
+        "ENVIRONMENT": "production",
+        "LOCAL_DEV_AUTH": "false",
+        "LOCAL_DEV_EMAIL": "",
+        "ERP_API_URL": "https://erp.example.invalid",
+        "ERP_SCHEMA_CONFIRMED": "false",
+        "ACCESS_TEAM_DOMAIN": "your-team.cloudflareaccess.com",
+        "ACCESS_AUD": "configure-before-deploy",
+        "INSPECTOR_ALLOWED_EMAILS": "",
+        "INSPECTOR_ALLOWED_GROUPS": "",
+        "INSPECTOR_ADMIN_GROUPS": ""
+      }
+    }
+  }
+}

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f5f7f8" />
+    <meta name="description" content="Consulta operativa de GPS, vehículos y clientes en ERPNext." />
+    <title>ERP Quick Inspector</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="ERP Quick Inspector, inicio">
+          <span class="brand-mark" aria-hidden="true">QI</span>
+          <span>Quick Inspector</span>
+        </a>
+        <span class="live-indicator"><span aria-hidden="true"></span> Consulta en ERP</span>
+      </header>
+
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">HERRAMIENTA DE CAMPO</p>
+        <h1 id="page-title">Revisa un recurso</h1>
+        <p class="intro-copy">Consulta GPS, vehículos y clientes antes de continuar una operación.</p>
+      </section>
+
+      <section class="search-panel" aria-label="Búsqueda">
+        <form id="lookup-form" novalidate>
+          <label for="lookup-type">Buscar por</label>
+          <select id="lookup-type" name="type">
+            <option value="gps">GPS: IMEI o código</option>
+            <option value="plate">Placa</option>
+            <option value="client">Cliente: DNI, RUC, CLI, nombre o usuario</option>
+          </select>
+
+          <label for="lookup-value" id="value-label">IMEI o código GPS</label>
+          <div class="input-row">
+            <input
+              id="lookup-value"
+              name="value"
+              type="search"
+              maxlength="64"
+              inputmode="search"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              placeholder="Ej. 866557086578491 o GPS2-00093819"
+              aria-describedby="input-help"
+              required
+            />
+            <button id="submit-button" type="submit">
+              <span class="button-label">Consultar</span>
+              <span class="button-spinner" aria-hidden="true"></span>
+            </button>
+          </div>
+          <p id="input-help" class="field-help">El resultado se consulta en ERPNext y no se guarda en este navegador.</p>
+        </form>
+      </section>
+
+      <section id="results" class="results" aria-live="polite" aria-relevant="additions text" aria-atomic="false">
+        <div class="empty-state" id="empty-state">
+          <span class="empty-icon" aria-hidden="true">⌕</span>
+          <p>Ingresa un dato para consultar su estado.</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>ERP Quick Inspector</span>
+        <span>Los resultados reflejan la respuesta recibida de ERPNext.</span>
+      </footer>
+    </main>
+  </body>
+</html>

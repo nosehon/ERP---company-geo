@@ -1,0 +1,11 @@
+# Copy to .dev.vars for local development. Never add real credentials to this file.
+ENVIRONMENT=development
+LOCAL_DEV_AUTH=true
+LOCAL_DEV_EMAIL=tecnico@example.test
+ERP_API_URL=
+ERP_API_KEY=
+ERP_ALLOW_INSECURE_HTTP=true
+ERP_SCHEMA_CONFIRMED=true
+ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
+ACCESS_AUD=configure-before-deploy
+INSPECTOR_ADMIN_GROUPS=admin
