@@ -47,6 +47,9 @@ el entorno bloquea sus conexiones salientes. El servidor queda enlazado a
 identidad indicada por `LOCAL_DEV_EMAIL` en una petición cuyo host sea loopback
 y con `ENVIRONMENT=development`. Esa ruta no funciona en producción. Mantén
 `ERP_SCHEMA_CONFIRMED=false` mientras no exista un contrato verificado.
+En desarrollo, cada búsqueda muestra al costado las solicitudes ERP y sus
+respuestas JSON filtradas por el esquema permitido. Estos datos pueden incluir
+información de clientes; el panel no se envía en producción.
 
 `bun run dev:worker` queda disponible para probar específicamente Wrangler, pero
 requiere que el runtime local tenga salida de red hacia el ERP. El flujo normal

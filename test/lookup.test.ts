@@ -273,6 +273,7 @@ describe("normalized ERP lookups", () => {
 
     expect(vehicle.resource).toMatchObject({
       plate: "TEST-001",
+      vehicle_character_count: 8,
       chassis: "CHASSIS-SYN-001",
       origin_code: "CONTRACT-SYN-001",
       installed_gps: [{ code: "GPS-SYN-002", imei: "000000000000002" }],
@@ -313,8 +314,16 @@ describe("normalized ERP lookups", () => {
       vehicles: [
         {
           plate: "TEST-001",
+          vehicle_character_count: 8,
           customer_code: "CUSTOMER-SYN-001",
           origin_code: "CONTRACT-SYN-001",
+          installed_gps: [
+            {
+              imei: "000000000000002",
+              imei_digit_count: 15,
+              imei_format_valid: true,
+            },
+          ],
           contracts: [{ name: "CONTRACT-SYN-001" }],
           annexes: [
             {

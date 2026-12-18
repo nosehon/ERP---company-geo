@@ -135,6 +135,106 @@ test("mobile lookup renders accessible status and inert ERP strings", async ({
   expect(contrast.status).toBeGreaterThanOrEqual(4.5);
 });
 
+test("shows ERP request JSON beside the lookup result", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.route("**/api/v1/lookups", async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+      },
+      body: JSON.stringify({
+        status: "found",
+        resource: {
+          type: "vehicle",
+          name: "VEH-SYN-001",
+          plate: "TEST-001",
+          vehicle_character_count: 8,
+          installed_gps: [
+            {
+              code: "GPS-SYN-001",
+              imei: "000000000000001",
+              imei_digit_count: 15,
+              imei_format_valid: true,
+            },
+          ],
+        },
+        conflicts: [],
+        warnings: [],
+        erp_requests: [
+          {
+            method: "GET",
+            url: "https://erp.example.test/api/resource/Vehiculo%20V2?limit_page_length=1",
+            doctype: "Vehiculo V2",
+            input: {
+              filters: [["plate", "=", "TEST-001"]],
+              fields: ["name", "plate", "customer_name"],
+              limit_page_length: 1,
+            },
+            duration_ms: 18,
+            status: 200,
+            title: "Vehículo",
+            search: "Búsqueda por placa = TEST-001",
+            found:
+              "Cliente: CLI-SYN-001 · Vehículo: TEST-001 · Código: VEH-SYN-001 · Placa: TEST-001",
+            body: [
+              {
+                name: "VEH-SYN-001",
+                plate: "TEST-001",
+                customer_name: "Cliente de prueba",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/");
+  await page.getByLabel("Buscar por").selectOption("plate");
+  await page.getByLabel("Placa del vehículo").fill("TEST-001");
+  await page.getByRole("button", { name: "Consultar" }).click();
+
+  const resultCard = page.locator("#results .result-card");
+  const apiLog = page.getByLabel("Registros API ERP");
+  await expect(resultCard).toBeVisible();
+  await expect(apiLog).toBeVisible();
+  await expect(apiLog.locator(".log-title")).toContainText(
+    "01 Vehiculo V2 · get",
+  );
+  await expect(apiLog.locator(".log-filter")).toHaveText("plate = TEST-001");
+  await expect(apiLog.locator(".log-input")).toContainText(
+    'ErpApi.get( "Vehiculo V2", filters: [["plate", "=", "TEST-001"]]',
+  );
+  await expect(apiLog.locator(".log-meta")).toHaveText("18 ms · 1 registro");
+  await page.getByText("Validación de GPS").click();
+  await expect(
+    page
+      .getByText("Cantidad de caracteres del dispositivo")
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("15", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  await apiLog.getByText("URL HTTP").click();
+  await expect(apiLog.locator(".log-http pre")).toContainText(
+    "https://erp.example.test/api/resource/Vehiculo%20V2",
+  );
+  await expect(apiLog.locator(".log-status")).toHaveText("HTTP 200");
+  await expect(apiLog.locator(".log-output")).toContainText(
+    '"customer_name": "Cliente de prueba"',
+  );
+
+  const [cardBounds, logBounds] = await Promise.all([
+    resultCard.boundingBox(),
+    apiLog.boundingBox(),
+  ]);
+  if (!cardBounds || !logBounds)
+    throw new Error("The result and API log should have visible bounds.");
+  expect(logBounds.x).toBeGreaterThan(cardBounds.x + cardBounds.width);
+});
+
 test("searches GPS by ERP code", async ({ page }) => {
   await page.route("**/api/v1/lookups", async (route) => {
     expect(route.request().postDataJSON()).toEqual({
@@ -153,6 +253,7 @@ test("searches GPS by ERP code", async ({ page }) => {
           ...assignedResult.resource,
           name: "GPS2-00093819",
           imei: "866557086578491",
+          imei_digit_count: 15,
           vehicle: {
             ...assignedResult.resource.vehicle,
             plate: "LALMD4391V3309511",
@@ -169,6 +270,8 @@ test("searches GPS by ERP code", async ({ page }) => {
   await page.getByRole("button", { name: "Consultar" }).click();
 
   await expect(page.getByText("866557086578491").first()).toBeVisible();
+  await expect(page.locator(".card-head")).toContainText("15 dígitos");
+  await expect(page.getByText("VEH-SYN-001").first()).toBeVisible();
   await expect(page.getByText("LALMD4391V3309511").first()).toBeVisible();
 });
 
@@ -215,6 +318,7 @@ test("customer results show sorted contact and fleet cards with their identifier
             {
               name: "VEH-SYN-002",
               plate: "ZZZ-002",
+              vehicle_character_count: 7,
               brand: "Marca B",
               model: "Modelo B",
               customer_code: "CLI-SYN-001",
@@ -239,6 +343,7 @@ test("customer results show sorted contact and fleet cards with their identifier
             {
               name: "VEH-SYN-001",
               plate: "AAA-001",
+              vehicle_character_count: 7,
               brand: "Marca A",
               model: "Modelo A",
               customer_code: "CLI-SYN-001",
@@ -264,7 +369,28 @@ test("customer results show sorted contact and fleet cards with their identifier
     page.getByRole("heading", { name: "Cliente sintético" }),
   ).toBeVisible();
   await expect(page.getByText("cliente@example.invalid").first()).toBeVisible();
+  await expect(page.locator(".overview")).toContainText("Ana Contacto");
+  await expect(page.locator(".overview")).toContainText("000000000");
+  await page.getByText("Contactos", { exact: true }).click();
+  await page.getByText("Flota", { exact: true }).click();
+  await page.getByRole("button", { name: "Detalle de ZZZ-002" }).click();
   await expect(page.getByText("IMEI guardado en el vehículo")).toBeVisible();
+  await expect(
+    page
+      .getByText("Cantidad de caracteres del vehículo")
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("7", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByText("Cantidad de caracteres del dispositivo")
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("15", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
   await expect(page.getByText("Espacios al inicio o al final")).toBeVisible();
   await expect(
     page.getByText("Coincide con ERP (ignorando espacios)"),
@@ -283,11 +409,7 @@ test("customer results show sorted contact and fleet cards with their identifier
   expect(contactTitles).toEqual(["Ana Contacto", "Zoe Contacto"]);
 
   const vehicleTitles = await page
-    .locator(".result-section")
-    .filter({ has: page.getByRole("heading", { name: "Flota" }) })
-    .locator(
-      ":scope > .entity-list > .entity-card > .entity-head > .entity-title",
-    )
+    .locator(".fleet td:first-child .cell-value")
     .allTextContents();
   expect(vehicleTitles).toEqual(["AAA-001", "ZZZ-002"]);
   await expect(page.getByText("000000000000001").first()).toBeVisible();
@@ -364,8 +486,15 @@ test("shows a textual ready state and keeps lookup identifiers out of browser st
   await page.getByRole("button", { name: "Consultar" }).click();
 
   await expect(page.getByText("Libre / listo")).toBeVisible();
-  await expect(page.getByText("Cantidad de dígitos")).toBeVisible();
-  await expect(page.getByText("15", { exact: true })).toBeVisible();
+  await page.getByText("Información técnica del GPS").click();
+  await expect(
+    page
+      .getByText("Cantidad de caracteres del dispositivo")
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("15", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
   await expect(
     page.getByText(
       "IMEI válido (15 dígitos). El GPS está libre y no requiere corrección.",
@@ -434,6 +563,8 @@ test("does not present a historical vehicle reference as an active GPS assignmen
   await page.getByRole("button", { name: "Consultar" }).click();
 
   await expect(page.getByText("Libre / listo")).toBeVisible();
+  await expect(page.getByText("TEST-001")).toBeHidden();
+  await page.getByText("Historial y auditoría").click();
   await expect(
     page.getByText("Vehículo anterior (referencia histórica)"),
   ).toBeVisible();
@@ -441,11 +572,7 @@ test("does not present a historical vehicle reference as an active GPS assignmen
   await expect(page.getByText("Última liberación")).toBeVisible();
   await expect(page.getByText("2026-11-23 10:21:29.801776")).toBeVisible();
   await expect(page.getByText("tecnico@example.test")).toBeVisible();
-  await expect(
-    page.getByText(
-      "El GPS consultado está libre actualmente. Este vehículo figura en su historial de ERPNext.",
-    ),
-  ).toBeVisible();
+  await expect(page.locator(".card-head")).not.toContainText("TEST-001");
   await expect(page.getByText("CPN812")).toHaveCount(0);
 });
 
@@ -553,4 +680,336 @@ test("search controls are reachable by keyboard with a visible focus", async ({
   expect(
     await submit.evaluate((node) => getComputedStyle(node).outlineStyle),
   ).not.toBe("none");
+});
+
+test("selects the exact client from multiple matches and clears the result", async ({
+  page,
+}) => {
+  const matches = [
+    {
+      name: "CLI-00001",
+      display_name: "Transportes Uno",
+      document: "00000001",
+    },
+    {
+      name: "CLI-00002",
+      display_name: "Transportes Dos",
+      document: "00000002",
+    },
+  ];
+  const searches: unknown[] = [];
+  await page.route("**/api/v1/lookups", (route) => {
+    const payload = route.request().postDataJSON();
+    searches.push(payload);
+    return route.fulfill({
+      json:
+        searches.length === 1
+          ? {
+              status: "partial",
+              resource: { type: "customer", matches },
+              warnings: ["multiple_customer_matches"],
+            }
+          : {
+              status: "found",
+              resource: {
+                type: "customer",
+                ...matches[1],
+                vehicles: [{ plate: "AAA-001", origin_code: "C-001" }],
+              },
+            },
+    });
+  });
+  await page.goto("/");
+  await page.getByLabel("Buscar por").selectOption("client");
+  await page.locator("#lookup-value").fill("Transportes");
+  await page.getByRole("button", { name: "Consultar" }).click();
+  await expect(page.getByText("2 coincidencias")).toBeVisible();
+  await expect(page.locator(".result-section")).toHaveCount(0);
+  await expect(page.getByText("Transportes Uno")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Ver cliente CLI-00002" })
+    .press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Transportes Dos" }),
+  ).toBeVisible();
+  expect(searches).toEqual([
+    { type: "client", value: "Transportes" },
+    { type: "client", value: "CLI-00002" },
+  ]);
+  await expect(page.getByText("Encontrado", { exact: true })).toBeVisible();
+  await page.getByText("Flota", { exact: true }).click();
+  await expect(
+    page.getByRole("cell", { name: "AAA-001", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Nueva búsqueda" }).click();
+  await expect(page.locator("#lookup-value")).toHaveValue("");
+  await expect(page.locator("#lookup-value")).toBeFocused();
+  await expect(page.locator("#empty-state")).toBeVisible();
+  await expect(page.locator("#results")).not.toContainText("CLI-00002");
+});
+
+test("keeps the GPS summary above the fold with accessible conflict details", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/lookups", (route) =>
+    route.fulfill({
+      json: {
+        ...assignedResult,
+        resource: {
+          ...assignedResult.resource,
+          name: "GPS2-00002",
+          vehicle: { name: "VEH-002", plate: "ABC-123" },
+          contracts: [{ name: "CON-01" }],
+        },
+        conflicts: [
+          { type: "vehicle_assignment", active: true, vehicle_code: "VEH-002" },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.locator("#lookup-value").fill(assignedResult.resource.imei);
+  await page.getByRole("button", { name: "Consultar" }).click();
+  for (const [width, height] of [
+    [375, 812],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const text of [
+      "ABC-123",
+      "Cliente sintético",
+      "Ver detalle del conflicto",
+    ])
+      await expect(page.getByText(text).first()).toBeInViewport({ ratio: 1 });
+  }
+  await expect(
+    page
+      .locator(".result-card")
+      .getByText(assignedResult.resource.imei)
+      .filter({ visible: true }),
+  ).toHaveCount(1);
+  await page.getByText("Ver detalle del conflicto").press("Enter");
+  await expect(page.getByText("Asignación confirmada")).toBeVisible();
+});
+
+test("distinguishes a missing record from a partial assignment", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/lookups", (route) =>
+    route.fulfill({
+      json:
+        route.request().postDataJSON().value === "GPS-01"
+          ? { status: "not_found", resource: null }
+          : {
+              ...assignedResult,
+              status: "partial",
+              conflicts: [{ active: true }],
+              warnings: ["contract_lookup_failed"],
+              truncated: { contracts: true },
+            },
+    }),
+  );
+  await page.goto("/");
+  await page.locator("#lookup-value").fill("GPS-01");
+  await page.getByRole("button", { name: "Consultar" }).click();
+  await expect(
+    page.getByText("No se encontró un registro con ese dato."),
+  ).toBeVisible();
+  await expect(page.locator(".status-ready")).toHaveCount(0);
+  await page.locator("#lookup-value").fill("GPS-02");
+  await page.getByRole("button", { name: "Consultar" }).click();
+  await expect(page.locator(".status-warning")).toContainText(
+    "Asignación detectada",
+  );
+  await expect(page.locator(".warning-list")).toContainText(
+    "No se pudieron consultar los contratos",
+  );
+  await expect(page.locator(".warning-list")).toContainText(
+    "solo los primeros contratos",
+  );
+});
+
+test("shows ordered Rails inputs and copies only the chosen trace", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          Object.assign(window, { copied: text });
+        },
+      },
+    });
+  });
+  const copied = () =>
+    page.evaluate(() => (window as Window & { copied?: string }).copied);
+  const imei = "000000000000001";
+  const payload = { type: "gps", value: imei };
+  const doc = {
+    name: "GPS2-000001",
+    imei,
+    assigned: 0,
+    vehicle_code: "VEH-001",
+    modified: "2026-12-16 10:00:00",
+    modified_by: "fixture@example.invalid",
+  };
+  const gpsInput = {
+    filters: [["imei", "=", imei]],
+    fields: Object.keys(doc),
+    limit_page_length: 2,
+  };
+  const historyInput = {
+    filters: [["docname", "=", doc.name]],
+    fields: ["creation", "owner", "data"],
+    limit_page_length: 20,
+  };
+  const base = "https://erp.example.test/api/resource/";
+  const requests = [
+    {
+      method: "GET",
+      url:
+        base +
+        "GPS%20V2?filters=" +
+        encodeURIComponent(JSON.stringify(gpsInput.filters)),
+      status: 200,
+      duration_ms: 52,
+      doctype: "GPS V2",
+      input: gpsInput,
+      body: [doc],
+    },
+    {
+      method: "GET",
+      url: `${base}Version`,
+      status: 200,
+      duration_ms: 27,
+      doctype: "Version",
+      input: historyInput,
+      body: [],
+    },
+    {
+      method: "GET",
+      url: `${base}Vehiculo%20V2/VEH-001`,
+      status: 200,
+      duration_ms: 31,
+      doctype: "Vehiculo V2",
+      input: { name: "VEH-001" },
+      body: { name: "VEH-001", plate: "ABC-123" },
+    },
+  ];
+  await page.route("**/api/v1/lookups", (route) =>
+    route.fulfill({
+      json: {
+        status: "available",
+        consulted_at: "2026-12-16T16:10:00Z",
+        resource: {
+          type: "gps",
+          name: doc.name,
+          imei,
+          imei_digit_count: 15,
+          assigned: false,
+          previous_vehicle_code: "VEH-001",
+        },
+        erp_requests: requests,
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.locator("#lookup-value").fill(imei);
+  await page.getByRole("button", { name: "Consultar" }).click();
+  const log = page.getByLabel("Registros API ERP");
+  await expect(log.locator(".log-origin")).toContainText(
+    JSON.stringify(payload),
+  );
+  await expect(log.locator(".api-log-entry")).toHaveCount(3);
+  await expect(log.locator(".log-meta").first()).toContainText(
+    "assigned=0 · LIBERADO",
+  );
+  await expect(log.locator(".log-output").first()).toContainText(
+    '"assigned": 0',
+  );
+  await page.screenshot({
+    path: info.outputPath("erp-desktop.png"),
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await log.screenshot({ path: info.outputPath("erp-mobile.png") });
+  await log.getByRole("button", { name: "Copiar JSON" }).click();
+  expect(JSON.parse((await copied()) ?? "")).toEqual([doc]);
+  await log.getByRole("button", { name: "Copiar input" }).click();
+  expect(await copied()).toBe(
+    'ErpApi.get(\n  "GPS V2",\n  filters: [["imei", "=", "000000000000001"]],\n  fields: ["name", "imei", "assigned", "vehicle_code", "modified", "modified_by"],\n  limit: 2\n)',
+  );
+  await log.getByRole("button", { name: "Copiar paso" }).click();
+  expect(await copied()).toContain("OUTPUT · JSON filtrado");
+  expect(await copied()).not.toContain("Version");
+  await log.getByRole("button", { name: "Copiar todo" }).click();
+  const all = await copied();
+  expect(all).toContain('ErpApi.find("Vehiculo V2", "VEH-001")');
+  expect(all).toContain('filters: [["docname", "=", "GPS2-000001"]]');
+  expect(all).toContain("0 registros");
+  expect(all).not.toMatch(/Authorization|token |ERP_API_KEY/);
+  await log.getByText("03 Vehiculo V2 · find").click();
+  await expect(log.locator(".log-input").last()).toHaveText(
+    'ErpApi.find("Vehiculo V2", "VEH-001")',
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
+  await page.getByRole("button", { name: "Nueva búsqueda" }).click();
+  await expect(log).toHaveCount(0);
+});
+
+test("keeps OR filters, escapes Ruby interpolation and exposes safe network errors", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/lookups", (route) =>
+    route.fulfill({
+      status: 503,
+      json: {
+        error: { code: "erp_unavailable" },
+        erp_requests: [
+          {
+            method: "GET",
+            doctype: "Anexo Contrato",
+            input: {
+              or_filters: [
+                ["vehicle_code", "=", "A"],
+                ["vehicle_code", "=", "B"],
+              ],
+              fields: ["name"],
+              parent: "ContratoV2",
+              limit_page_length: 6,
+            },
+            url: "https://erp.example.test/api/resource/Anexo%20Contrato",
+            status: 200,
+            body: [],
+          },
+          {
+            method: "GET",
+            doctype: "Contact",
+            input: { name: '#{raise "x"}' },
+            url: "https://erp.example.test/api/resource/Contact/test",
+            status: null,
+            error: "unavailable",
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.locator("#lookup-value").fill("GPS-001");
+  await page.getByRole("button", { name: "Consultar" }).click();
+  const log = page.getByLabel("Registros API ERP");
+  await expect(log.locator(".log-input").first()).toContainText('"or_filters"');
+  await expect(log.locator(".log-input").first()).not.toContainText(
+    "ErpApi.get",
+  );
+  await log.getByText("Sin respuesta").click();
+  await expect(log.locator(".log-input").last()).toHaveText(
+    'ErpApi.find("Contact", "\\#{raise \\"x\\"}")',
+  );
+  await expect(log.locator(".log-output").last()).toContainText(
+    '"error": "unavailable"',
+  );
 });

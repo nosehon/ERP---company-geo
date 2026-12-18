@@ -718,13 +718,16 @@ export class LookupService {
       warnings,
     );
     const contracts = contractRecords.map((row) => this.contractView(row));
+    const resolvedPlate =
+      readString(record, vehicleSchema.fields.plate) ?? plate;
 
     const result = response(
       "unknown",
       {
         type: "vehicle",
         name: readString(record, vehicleSchema.fields.name),
-        plate: readString(record, vehicleSchema.fields.plate) ?? plate,
+        plate: resolvedPlate,
+        vehicle_character_count: resolvedPlate.length,
         chassis: readString(record, vehicleSchema.fields.chassis),
         brand:
           annexes[0]?.brand ?? readString(record, vehicleSchema.fields.brand),
@@ -1408,15 +1411,19 @@ export class LookupService {
 
   private vehicleView(record: ErpDocument): Record<string, unknown> {
     const fields = this.schema.vehicle.fields;
+    const plate = readString(record, fields.plate);
     const installedGps = readChildRows(record, fields.gpsRows)
       .slice(0, 5)
-      .map((row) => ({
-        code: readString(row, fields.gpsCode),
-        imei: readString(row, fields.gpsImei),
-      }));
+      .map((row) => {
+        return {
+          code: readString(row, fields.gpsCode),
+          ...imeiDiagnostics(readRawString(row, fields.gpsImei)),
+        };
+      });
     return {
       name: readString(record, fields.name),
-      plate: readString(record, fields.plate),
+      plate,
+      vehicle_character_count: plate?.length,
       chassis: readString(record, fields.chassis),
       brand: readString(record, fields.brand),
       model: readString(record, fields.model),

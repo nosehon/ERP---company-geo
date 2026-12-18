@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { normalizeSearchInput, type SearchInput } from "./domain/input";
 import { LookupService } from "./domain/lookup";
 import type { AppEnvironment, InspectorIdentity } from "./env";
-import { ErpClient, ErpClientError } from "./erp/client";
+import { ErpClient, ErpClientError, type ErpRequestTrace } from "./erp/client";
 import {
   type ErpSchema,
   ErpSchemaUnconfirmedError,
@@ -23,9 +23,10 @@ function apiError(
   status: number,
   code: string,
   message: string,
+  details?: { erp_requests: readonly ErpRequestTrace[] },
 ): Response {
   return Response.json(
-    { error: { code, message }, request_id: requestId },
+    { error: { code, message }, request_id: requestId, ...details },
     { status, headers: { "Cache-Control": "no-store" } },
   );
 }
@@ -374,8 +375,13 @@ app.post("/api/v1/lookups", async (context) => {
   }
 
   const startedAt = Date.now();
+  let client: ErpClient | undefined;
+  const debugDetails = () =>
+    context.env.ENVIRONMENT === "development" && client
+      ? { erp_requests: client.getRequestTraces() }
+      : undefined;
   try {
-    const client = new ErpClient({
+    client = new ErpClient({
       baseUrl: context.env.ERP_API_URL,
       apiKey: context.env.ERP_API_KEY,
       environment: context.env.ENVIRONMENT,
@@ -395,7 +401,11 @@ app.post("/api/v1/lookups", async (context) => {
         elapsed_ms: Date.now() - startedAt,
       }),
     );
-    return context.json({ ...result, request_id: context.get("requestId") });
+    return context.json({
+      ...result,
+      ...debugDetails(),
+      request_id: context.get("requestId"),
+    });
   } catch (error) {
     if (error instanceof ErpClientError) {
       if (context.env.ENVIRONMENT === "development")
@@ -414,6 +424,7 @@ app.post("/api/v1/lookups", async (context) => {
         authFailure
           ? "ERP no autorizó la consulta. Contacta al administrador."
           : "No se pudo completar la consulta. Inténtalo nuevamente.",
+        debugDetails(),
       );
     }
     return apiError(
@@ -421,6 +432,7 @@ app.post("/api/v1/lookups", async (context) => {
       503,
       "lookup_unavailable",
       "No se pudo completar la consulta. Inténtalo nuevamente.",
+      debugDetails(),
     );
   }
 });

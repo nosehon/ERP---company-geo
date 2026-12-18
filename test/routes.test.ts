@@ -127,6 +127,11 @@ describe("lookup API routes", () => {
     );
     const result = (await response.json()) as {
       resource: { type: string };
+      erp_requests: {
+        method: string;
+        status: number;
+        body?: Record<string, unknown> | Record<string, unknown>[];
+      }[];
     };
 
     expect(response.status).toBe(200);
@@ -137,6 +142,11 @@ describe("lookup API routes", () => {
       from_cache: false,
       resource: { imei: "000000000000002" },
       conflicts: [{ type: "vehicle_assignment", active: true }],
+    });
+    expect(result.erp_requests.length).toBeGreaterThan(0);
+    expect(result.erp_requests[0]).toMatchObject({
+      method: "GET",
+      status: 200,
     });
     expect(log).toHaveBeenCalledOnce();
     expect(log.mock.calls[0]?.[0]).not.toContain("000000000000002");

@@ -1,3 +1,5 @@
+import { renderApiRequests } from "./erp-log.js";
+
 const form = document.querySelector("#lookup-form");
 const typeSelect = document.querySelector("#lookup-type");
 const valueInput = document.querySelector("#lookup-value");
@@ -8,6 +10,10 @@ const emptyState = document.querySelector("#empty-state");
 
 const fieldLabels = {
   type: "Tipo",
+  assigned: "Asignado en ERP",
+  brand_name: "Marca",
+  gps_protocol: "Protocolo GPS",
+  gps_coverage: "Cobertura GPS",
   name: "Código",
   imei: "IMEI",
   sim: "SIM",
@@ -55,7 +61,8 @@ const fieldLabels = {
   changed_by: "Liberado por",
   stored_imei: "IMEI guardado en el vehículo",
   normalized_imei: "IMEI normalizado",
-  imei_digit_count: "Cantidad de dígitos",
+  imei_digit_count: "Cantidad de caracteres del dispositivo",
+  vehicle_character_count: "Cantidad de caracteres del vehículo",
   imei_format_valid: "Formato de IMEI válido",
   imei_issues: "Observaciones del IMEI",
   imei_check: "Validación con ERP",
@@ -135,6 +142,7 @@ const warningLabels = {
 
 function clearResults() {
   results.replaceChildren();
+  results.classList.remove("has-api-log");
 }
 
 function element(tagName, className, text) {
@@ -282,18 +290,179 @@ function appendRecordGrid(container, record, fields, emptyFields = []) {
   if (count > 0) container.append(grid);
 }
 
-function appendSection(container, title, count, description) {
-  const section = element("section", "result-section");
-  const heading = element("div", "section-heading");
-  const titleRow = element("div", "section-title-row");
-  titleRow.append(element("h3", "", title));
+const icons = {
+  gps: "M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  vehicle: "M3 17v-6l3-6h12l3 6v6H3ZM3 11h18M6 14h2m8 0h2M5 17v3m14-3v3",
+  customer: "M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2c0-7 16-7 16 0v2",
+  contract: "M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h6",
+  line: "M6 2h12v20H6zM11 18h2",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
+  reset: "M3 11a9 9 0 1 1 2 7M3 5v6h6",
+  info: "M3 5h18v14H3zM7 10h3m-3 4h6m3-4h1",
+};
+
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", icons[name]);
+  svg.append(path);
+  return svg;
+}
+
+function appendSection(container, title, symbol, count) {
+  const section = element("details", "result-section");
+  const summary = element("summary");
+  const heading = element("h3", "", title);
+  summary.append(icon(symbol), heading);
   if (typeof count === "number")
-    titleRow.append(element("span", "section-count", String(count)));
-  heading.append(titleRow);
-  if (description) heading.append(element("p", "", description));
-  section.append(heading);
+    summary.append(element("span", "section-count", String(count)));
+  section.append(summary);
   container.append(section);
   return section;
+}
+
+function customerName(customer) {
+  return customer?.display_name || customer?.business_name || customer?.name;
+}
+
+function vehicleModel(vehicle) {
+  return [vehicle?.brand, vehicle?.model, vehicle?.year]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function appendFact(grid, symbol, label, value, hint) {
+  if (!value) return;
+  const item = element("div", "fact");
+  const term = element("dt", "", label);
+  term.prepend(icon(symbol));
+  const detail = element("dd", "", value);
+  if (hint && hint !== value) detail.append(element("small", "", hint));
+  item.append(term, detail);
+  grid.append(item);
+}
+
+function renderOverview(card, resource) {
+  const grid = element("dl", "overview");
+  if (resource.type === "customer") {
+    appendFact(
+      grid,
+      "info",
+      resource.document_type || "Documento",
+      resource.document,
+      resource.username,
+    );
+    if (!resource.document)
+      appendFact(grid, "info", "Usuario", resource.username);
+    const primary = resource.contacts?.find((contact) => contact.primary);
+    if (primary)
+      appendFact(
+        grid,
+        "customer",
+        "Contacto principal",
+        primary.first_name || primary.name,
+        primary.phones?.[0]?.value || primary.emails?.[0]?.value,
+      );
+  } else {
+    const vehicle = resource.vehicle;
+    if (resource.type === "gps" && vehicle) {
+      appendFact(
+        grid,
+        "vehicle",
+        "Vehículo vinculado",
+        vehicle.plate || vehicle.name,
+        [vehicle.name, vehicleModel(vehicle)]
+          .filter((value) => value && value !== (vehicle.plate || vehicle.name))
+          .join(" · "),
+      );
+    }
+    appendFact(
+      grid,
+      "customer",
+      "Cliente",
+      customerName(resource.customer),
+      resource.customer?.name,
+    );
+    if (resource.type === "vehicle") {
+      for (const gps of resource.installed_gps ?? []) {
+        appendFact(
+          grid,
+          "gps",
+          "GPS instalado",
+          gps.imei || gps.code || "Sin identificar",
+          [
+            gps.code !== gps.imei && gps.imei && gps.code,
+            Number.isInteger(gps.imei_digit_count) &&
+              `${gps.imei_digit_count} dígitos`,
+            gps.imei_check,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+      }
+    } else {
+      appendFact(grid, "line", "Línea", resource.gsm);
+    }
+    const contracts = (resource.contracts ?? [])
+      .map((item) => item.name)
+      .filter(Boolean);
+    if (contracts.length)
+      appendFact(
+        grid,
+        "contract",
+        contracts.length === 1 ? "Contrato" : "Contratos",
+        contracts.join(" · "),
+      );
+    else
+      appendFact(
+        grid,
+        "contract",
+        "Contrato origen",
+        resource.origin_code || vehicle?.origin_code,
+      );
+  }
+  if (grid.childElementCount) card.append(grid);
+}
+
+function renderMatches(card, matches) {
+  const list = element("ul", "matches");
+  for (const customer of matches) {
+    const row = element("li");
+    const label = element("div");
+    label.append(
+      element("strong", "", customerName(customer) || "Sin nombre"),
+      element(
+        "small",
+        "",
+        [
+          customer.name,
+          customer.document &&
+            `${customer.document_type || "Documento"} ${customer.document}`,
+          customer.username,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+    );
+    row.append(label);
+    if (customer.name) {
+      const select = element("button", "secondary", "Ver cliente");
+      select.type = "button";
+      select.setAttribute("aria-label", `Ver cliente ${customer.name}`);
+      select.addEventListener("click", () => {
+        typeSelect.value = "client";
+        updateCriterion();
+        valueInput.value = customer.name;
+        valueInput.focus();
+        form.requestSubmit();
+      });
+      row.append(select);
+    }
+    list.append(row);
+  }
+  card.append(list);
 }
 
 function entityCard(
@@ -382,115 +551,151 @@ function renderNestedRecords(container, title, records, titleKey, fields) {
   container.append(group);
 }
 
-function renderVehicleCard(vehicle) {
-  const card = entityCard(
-    vehicle.plate || vehicle.name || "Vehículo sin placa",
-    [vehicle.brand, vehicle.model, vehicle.year].filter(Boolean).join(" · "),
-    [
-      { label: "Código", value: vehicle.name },
-      { label: "Contrato origen", value: vehicle.origin_code },
-    ],
-    vehicle,
-    ["chassis", "status", "customer_code"],
-  );
-  renderNestedRecords(card, "GPS instalado", vehicle.installed_gps, "imei", [
-    "code",
-    "stored_imei",
-    "normalized_imei",
-    "imei_digit_count",
-    "imei_format_valid",
-    "imei_issues",
-    "imei_check",
-    "imei_recommendation",
-  ]);
-  renderNestedRecords(card, "Contratos", vehicle.contracts, "business_name", [
+const gpsFields = [
+  "stored_imei",
+  "normalized_imei",
+  "imei_digit_count",
+  "imei_format_valid",
+  "imei_issues",
+  "imei_check",
+  "imei_recommendation",
+];
+const contractFields = ["status", "start_date", "end_date"];
+const annexFields = [
+  "parent",
+  "status",
+  "service_code",
+  "vehicle_plate",
+  "brand",
+  "model",
+  "year",
+  "start_date",
+  "end_date",
+];
+
+function renderVehicleDetails(container, vehicle) {
+  appendRecordGrid(container, vehicle, [
+    "chassis",
     "status",
-    "start_date",
-    "end_date",
+    "customer_code",
+    "vehicle_character_count",
   ]);
   renderNestedRecords(
-    card,
+    container,
+    "GPS instalado",
+    vehicle.installed_gps,
+    "imei",
+    ["code", ...gpsFields],
+  );
+  renderNestedRecords(
+    container,
+    "Contratos",
+    vehicle.contracts,
+    "business_name",
+    contractFields,
+  );
+  renderNestedRecords(
+    container,
     "Anexos y servicios",
     vehicle.annexes,
     "service_name",
-    [
-      "status",
-      "service_code",
-      "vehicle_plate",
-      "brand",
-      "model",
-      "year",
-      "start_date",
-      "end_date",
-    ],
+    annexFields,
   );
-  return card;
 }
 
-function renderCustomerCard(customer) {
-  if (!customer || typeof customer !== "object") return null;
-  return entityCard(
-    customer.display_name ||
-      customer.business_name ||
-      customer.name ||
-      "Cliente",
-    customer.business_name &&
-      customer.display_name &&
-      customer.business_name !== customer.display_name
-      ? customer.business_name
-      : null,
-    [
-      { label: "Código", value: customer.customer_code || customer.name },
-      {
-        label: customer.document_type || "Documento",
-        value: customer.document,
-      },
-      { label: "Usuario", value: customer.username },
-    ],
-    customer,
-    ["business_group", "business_name_ge", "status"],
-  );
+function renderFleet(section, vehicles) {
+  const table = element("table", "fleet");
+  table.setAttribute("aria-label", "Flota del cliente");
+  const head = table.createTHead().insertRow();
+  const columns = [
+    "Placa",
+    "Marca y modelo",
+    "GPS / IMEI",
+    "Contrato origen",
+    "Detalle",
+  ];
+  for (const name of columns) head.append(element("th", "", name));
+  const rows = table.createTBody();
+  for (const [index, vehicle] of vehicles.entries()) {
+    const row = rows.insertRow();
+    const plate = vehicle.plate || vehicle.name || "Sin placa";
+    const gps = (vehicle.installed_gps ?? [])
+      .map((item) => item.imei || item.code)
+      .filter(Boolean);
+    const values = [
+      plate,
+      vehicleModel(vehicle),
+      gps.join(" · "),
+      vehicle.origin_code,
+    ];
+    for (const [i, value] of values.entries()) {
+      const cell = row.insertCell();
+      cell.append(
+        element("span", "mobile-label", columns[i]),
+        element("span", "cell-value", value || "No registrado"),
+      );
+    }
+    const button = element("button", "secondary", "Ver más");
+    button.type = "button";
+    row.insertCell().append(button);
+    const detail = rows.insertRow();
+    detail.hidden = true;
+    detail.id = `vehicle-${index}`;
+    const content = detail.insertCell();
+    content.colSpan = columns.length;
+    appendRecordGrid(content, vehicle, ["name"]);
+    renderVehicleDetails(content, vehicle);
+    button.setAttribute("aria-controls", detail.id);
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-label", `Detalle de ${plate}`);
+    button.addEventListener("click", () => {
+      detail.hidden = !detail.hidden;
+      button.setAttribute("aria-expanded", String(!detail.hidden));
+      button.textContent = detail.hidden ? "Ver más" : "Ver menos";
+    });
+  }
+  section.append(table);
 }
 
 function renderStructuredResource(body, resource) {
   if (resource.type === "customer") {
-    const customer = appendSection(body, "Datos del cliente");
-    appendIdentifiers(customer, [
-      { label: "Código", value: resource.name },
-      {
-        label: resource.document_type || "Documento",
-        value: resource.document,
-        prominent: true,
-      },
-      { label: "Usuario", value: resource.username },
-    ]);
-    appendRecordGrid(customer, resource, [
-      "business_name",
-      "display_name",
-      "business_group",
-      "business_name_ge",
-      "status",
-    ]);
-
-    const contacts = sortedRecords(
-      Array.isArray(resource.contacts) ? resource.contacts : [],
-      "first_name",
-      true,
+    const customer = appendSection(body, "Datos del cliente", "info");
+    appendRecordGrid(
+      customer,
+      resource,
+      [
+        "business_name",
+        "display_name",
+        "business_group",
+        "business_name_ge",
+        "status",
+      ].filter((key) => resource[key] !== customerName(resource)),
     );
+    if (!customer.querySelector("dl")) customer.remove();
+
+    const contacts = sortedRecords(resource.contacts ?? [], "first_name", true);
     const contactSection = appendSection(
       body,
       "Contactos",
+      "customer",
       contacts.length,
-      "Los contactos principales aparecen primero.",
     );
     const contactList = element("div", "entity-list");
     for (const contact of contacts)
       contactList.append(renderContactCard(contact));
-    if (contacts.length === 0)
+    if (!contacts.length)
       contactList.append(
-        element("p", "section-empty", "No hay contactos registrados."),
+        element("p", "section-empty", "Sin contactos en la respuesta."),
       );
     contactSection.append(contactList);
+
+    const vehicles = sortedRecords(resource.vehicles ?? [], "plate");
+    const fleet = appendSection(body, "Flota", "vehicle", vehicles.length);
+    if (vehicles.length) renderFleet(fleet, vehicles);
+    else
+      fleet.append(
+        element("p", "section-empty", "Sin vehículos en la respuesta."),
+      );
 
     const managements = sortedRecords(
       Array.isArray(resource.customer_managements)
@@ -502,39 +707,39 @@ function renderStructuredResource(body, resource) {
     const managementSection = appendSection(
       body,
       "Gestiones Cliente",
+      "contract",
       managements.length,
     );
     const managementList = element("div", "entity-list");
     for (const management of managements) {
-      managementList.append(
-        entityCard(
-          "Gestión",
-          management.customer_name || management.business_name || null,
-          [
-            { label: "Código", value: management.name, prominent: true },
-            { label: "Cliente", value: management.customer_code },
-            { label: "Documento", value: management.customer_document },
-            { label: "Origen", value: management.endpoint_origin },
-            {
-              label: "Última modificación",
-              value: management.last_modification_time,
-            },
-          ],
-          management,
-          [
-            "customer_document_type",
-            "customer_user",
-            "business_code",
-            "business_document",
-            "business_name",
-            "business_user",
-            "primary_contact_name",
-            "primary_contact_number",
-          ],
-        ),
+      const managementCard = entityCard(
+        "Gestión",
+        management.customer_name || management.business_name || null,
+        [
+          { label: "Código", value: management.name, prominent: true },
+          { label: "Cliente", value: management.customer_code },
+          { label: "Documento", value: management.customer_document },
+          { label: "Origen", value: management.endpoint_origin },
+          {
+            label: "Última modificación",
+            value: management.last_modification_time,
+          },
+        ],
+        management,
+        [
+          "customer_document_type",
+          "customer_user",
+          "business_code",
+          "business_document",
+          "business_name",
+          "business_user",
+          "primary_contact_name",
+          "primary_contact_number",
+        ],
       );
+      managementList.append(managementCard);
       renderNestedRecords(
-        managementList,
+        managementCard,
         "Contratos de la gestión",
         management.contracts,
         "contract_code",
@@ -551,7 +756,7 @@ function renderStructuredResource(body, resource) {
         ],
       );
       renderNestedRecords(
-        managementList,
+        managementCard,
         "Servicios de la gestión",
         management.services,
         "service",
@@ -560,201 +765,159 @@ function renderStructuredResource(body, resource) {
     }
     if (managements.length === 0)
       managementList.append(
-        element("p", "section-empty", "No hay Gestiones Cliente registradas."),
+        element("p", "section-empty", "Sin gestiones en la respuesta."),
       );
     managementSection.append(managementList);
 
-    const vehicles = sortedRecords(
-      Array.isArray(resource.vehicles) ? resource.vehicles : [],
-      "plate",
-    );
-    const vehicleSection = appendSection(body, "Flota", vehicles.length);
-    const vehicleList = element("div", "entity-list");
-    for (const vehicle of vehicles)
-      vehicleList.append(renderVehicleCard(vehicle));
-    if (vehicles.length === 0)
-      vehicleList.append(
-        element("p", "section-empty", "No hay vehículos asociados."),
-      );
-    vehicleSection.append(vehicleList);
     return;
   }
 
   if (resource.type === "vehicle") {
-    const vehicleSection = appendSection(body, "Vehículo");
-    vehicleSection.append(
-      entityCard(
-        "Vehículo",
-        [resource.brand, resource.model, resource.year]
-          .filter(Boolean)
-          .join(" · "),
-        [
-          { label: "Placa", value: resource.plate, prominent: true },
-          { label: "Código", value: resource.name },
-        ],
-        resource,
-        ["chassis", "status"],
+    const vehicle = appendSection(body, "Datos del vehículo", "vehicle");
+    appendRecordGrid(vehicle, resource, [
+      "chassis",
+      "status",
+      "vehicle_character_count",
+      "origin_code",
+    ]);
+    if (!vehicle.querySelector("dl")) vehicle.remove();
+    if (resource.installed_gps?.length) {
+      const gps = appendSection(
+        body,
+        "Validación de GPS",
+        "gps",
+        resource.installed_gps.length,
+      );
+      const list = element("div", "entity-list");
+      for (const item of sortedRecords(resource.installed_gps, "imei"))
+        list.append(
+          entityCard(
+            item.code || item.imei || "GPS",
+            null,
+            [],
+            item,
+            gpsFields,
+          ),
+        );
+      gps.append(list);
+    }
+  } else if (resource.type === "gps") {
+    const gps = appendSection(body, "Información técnica del GPS", "gps");
+    appendRecordGrid(gps, resource, [
+      "sim",
+      "status",
+      "assigned",
+      "imei_digit_count",
+      "imei_format_valid",
+      "imei_check",
+      "imei_issues",
+      "imei_recommendation",
+    ]);
+    if (!gps.querySelector("dl")) gps.remove();
+    if (resource.vehicle) {
+      const vehicle = appendSection(body, "Vehículo asociado", "vehicle");
+      appendRecordGrid(vehicle, resource.vehicle, ["name", "origin_code"]);
+      renderVehicleDetails(vehicle, resource.vehicle);
+      if (!vehicle.querySelector("dl, h4")) vehicle.remove();
+    }
+  } else {
+    appendFields(body, resource);
+    return;
+  }
+
+  if (resource.customer) {
+    const customer = appendSection(body, "Cliente asociado", "customer");
+    appendRecordGrid(
+      customer,
+      resource.customer,
+      [
+        "name",
+        "business_name",
+        "document_type",
+        "document",
+        "username",
+        "business_group",
+        "business_name_ge",
+        "status",
+      ].filter(
+        (key) => resource.customer[key] !== customerName(resource.customer),
       ),
     );
-    const gps = sortedRecords(
-      Array.isArray(resource.installed_gps) ? resource.installed_gps : [],
-      "imei",
+    if (!customer.querySelector("dl")) customer.remove();
+  }
+  const count =
+    (resource.contracts?.length ?? 0) + (resource.annexes?.length ?? 0);
+  if (count) {
+    const contracts = appendSection(
+      body,
+      "Contratos y servicios",
+      "contract",
+      count,
     );
-    const gpsSection = appendSection(body, "GPS instalado", gps.length);
-    const gpsList = element("div", "entity-list");
-    for (const item of gps) {
-      gpsList.append(
-        entityCard(
-          "GPS instalado",
-          "Equipo instalado",
+    renderNestedRecords(
+      contracts,
+      "Contratos",
+      resource.contracts,
+      "business_name",
+      contractFields,
+    );
+    renderNestedRecords(
+      contracts,
+      "Anexos y servicios",
+      resource.annexes,
+      "service_name",
+      annexFields,
+    );
+  }
+  const previous = resource.previous_vehicle;
+  if (
+    previous ||
+    resource.previous_vehicle_code ||
+    resource.previous_assignment ||
+    Object.values(resource.audit ?? {}).some(Boolean)
+  ) {
+    const history = appendSection(body, "Historial y auditoría", "clock");
+    if (previous || resource.previous_vehicle_code) {
+      history.append(
+        element("h4", "", "Vehículo anterior (referencia histórica)"),
+        element(
+          "p",
+          "",
           [
-            { label: "IMEI", value: item.imei, prominent: true },
-            { label: "Código", value: item.code },
-          ],
-          item,
-          [],
+            previous?.plate,
+            previous?.name || resource.previous_vehicle_code,
+            vehicleModel(previous),
+          ]
+            .filter(Boolean)
+            .join(" · "),
         ),
       );
+      if (previous) renderVehicleDetails(history, previous);
     }
-    if (gps.length === 0)
-      gpsList.append(
-        element("p", "section-empty", "No hay GPS instalado registrado."),
-      );
-    gpsSection.append(gpsList);
-
-    const customerSection = appendSection(body, "Cliente asociado");
-    const customerCard = renderCustomerCard(resource.customer);
-    customerSection.append(
-      customerCard ??
-        element("p", "section-empty", "No hay un cliente asociado registrado."),
-    );
-    renderNestedRecords(
-      body,
-      "Contratos",
-      resource.contracts,
-      "business_name",
-      ["status", "start_date", "end_date"],
-    );
-    renderNestedRecords(
-      body,
-      "Anexos y servicios",
-      resource.annexes,
-      "service_name",
-      [
-        "status",
-        "service_code",
-        "brand",
-        "model",
-        "year",
-        "start_date",
-        "end_date",
-      ],
-    );
-    return;
-  }
-
-  if (resource.type === "gps") {
-    const gpsSection = appendSection(body, "Identificación GPS");
-    gpsSection.append(
-      entityCard(
-        "Equipo GPS",
-        "Dispositivo consultado",
-        [
-          { label: "IMEI", value: resource.imei, prominent: true },
-          { label: "Código", value: resource.name },
-          { label: "SIM", value: resource.sim },
-        ],
-        resource,
-        [
-          "gsm",
-          "status",
-          "assigned",
-          "imei_digit_count",
-          "imei_format_valid",
-          "imei_issues",
-          "imei_check",
-          "imei_recommendation",
-        ],
-      ),
-    );
-
-    const previousVehicle = resource.previous_vehicle;
-    const vehicleSection = appendSection(
-      body,
-      previousVehicle
-        ? "Vehículo anterior (referencia histórica)"
-        : "Vehículo asociado",
-      undefined,
-      previousVehicle
-        ? "El GPS consultado está libre actualmente. Este vehículo figura en su historial de ERPNext."
-        : undefined,
-    );
-    vehicleSection.append(
-      resource.vehicle
-        ? renderVehicleCard(resource.vehicle)
-        : previousVehicle
-          ? renderVehicleCard(previousVehicle)
-          : element(
-              "p",
-              "section-empty",
-              resource.assigned === false
-                ? resource.previous_vehicle_code
-                  ? `ERPNext indica que el GPS está libre. No se pudo consultar el vehículo anterior (${resource.previous_vehicle_code}).`
-                  : "ERPNext indica que el GPS está libre y no tiene un vehículo anterior registrado."
-                : "No hay un vehículo asociado registrado.",
-            ),
-    );
     if (resource.previous_assignment) {
-      const historySection = appendSection(body, "Última liberación");
-      historySection.append(
-        entityCard(
-          "GPS liberado",
-          "Cambio registrado en el historial de ERPNext",
-          [],
-          resource.previous_assignment,
-          ["changed_at", "changed_by", "vehicle_code"],
-        ),
-      );
+      history.append(element("h4", "", "Última liberación"));
+      appendRecordGrid(history, resource.previous_assignment, [
+        "changed_at",
+        "changed_by",
+        "vehicle_code",
+      ]);
     }
-    const customerSection = appendSection(body, "Cliente asociado");
-    const customerCard = renderCustomerCard(resource.customer);
-    customerSection.append(
-      customerCard ??
-        element("p", "section-empty", "No hay un cliente asociado registrado."),
-    );
-    renderNestedRecords(
-      body,
-      "Contratos",
-      resource.contracts,
-      "business_name",
-      ["status", "start_date", "end_date"],
-    );
-    renderNestedRecords(
-      body,
-      "Anexos y servicios",
-      resource.annexes,
-      "service_name",
-      [
-        "status",
-        "service_code",
-        "brand",
-        "model",
-        "year",
-        "start_date",
-        "end_date",
-      ],
-    );
-    return;
+    if (Object.values(resource.audit ?? {}).some(Boolean)) {
+      history.append(element("h4", "", "Auditoría ERP"));
+      appendRecordGrid(history, resource.audit, [
+        "owner",
+        "modified_by",
+        "modified",
+      ]);
+    }
   }
-
-  appendFields(body, resource);
 }
 
-function toneFor(status, conflicts) {
+function toneFor(status) {
+  if (status === "found") return "status-found";
   if (status === "available") return "status-ready";
   if (status === "assigned" || status === "inactive") return "status-blocked";
-  if (status === "partial" || (status === "unknown" && conflicts.length > 0))
-    return "status-warning";
+  if (status === "partial" || status === "unknown") return "status-warning";
   return "status-neutral";
 }
 
@@ -769,123 +932,160 @@ function statusText(status, conflicts) {
   return statusLabels[status] ?? "Estado por confirmar";
 }
 
-function renderNotice(message, kind = "") {
-  clearResults();
-  results.append(element("p", `notice ${kind}`.trim(), message));
+function newSearchButton() {
+  const button = element("button", "secondary", "Nueva búsqueda");
+  button.type = "button";
+  button.prepend(icon("reset"));
+  button.addEventListener("click", () => {
+    clearResults();
+    results.append(emptyState);
+    updateCriterion();
+    valueInput.focus();
+  });
+  return button;
 }
 
-function renderResult(result) {
+function renderNotice(message, kind = "") {
   clearResults();
-  if (result.status === "not_found") {
-    renderNotice("No se encontró un registro con ese dato.");
-    return;
-  }
+  const notice = element("div", `notice ${kind}`.trim());
+  notice.append(element("p", "", message));
+  if (kind !== "loading") notice.append(newSearchButton());
+  results.append(notice);
+}
 
-  const card = element("article", "result-card");
+function renderHeader(card, result, resource) {
   const head = element("header", "card-head");
   const title = element("div", "card-title");
-  const resource = result.resource ?? {};
-  const typeName =
-    resource.type === "gps"
-      ? "GPS"
-      : resource.type === "vehicle"
-        ? "Vehículo"
-        : "Cliente";
-  const heading =
-    (resource.type === "customer" &&
-      (resource.display_name || resource.business_name)) ||
-    resource.plate ||
-    resource.imei ||
-    resource.document ||
-    resource.name ||
-    typeName;
-  title.append(element("p", "", typeName), element("h2", "", String(heading)));
-  appendIdentifiers(
-    title,
-    resource.type === "customer"
-      ? [
-          { label: "Código", value: resource.name },
-          {
-            label: resource.document_type || "Documento",
-            value: resource.document,
-          },
-          { label: "Usuario", value: resource.username },
-        ]
-      : resource.type === "vehicle"
-        ? [{ label: "Código", value: resource.name }]
-        : resource.type === "gps"
-          ? [
-              { label: "Código", value: resource.name },
-              { label: "SIM", value: resource.sim },
-            ]
-          : [],
-  );
+  const type = resource.type;
+  const matches = resource.matches?.length;
+  const labels = { gps: "GPS", vehicle: "Vehículo", customer: "Cliente" };
+  const heading = matches
+    ? "Clientes encontrados"
+    : (type === "customer" && customerName(resource)) ||
+      resource.plate ||
+      resource.name ||
+      resource.imei ||
+      resource.document ||
+      labels[type];
+  title.append(element("h2", "", heading));
+  if (!matches) {
+    const meta = [];
+    if (resource.name && resource.name !== heading) meta.push(resource.name);
+    if (resource.imei && resource.imei !== heading)
+      meta.push(`IMEI ${resource.imei}`);
+    if (Number.isInteger(resource.imei_digit_count))
+      meta.push(`${resource.imei_digit_count} dígitos`);
+    if (type === "vehicle") meta.push(vehicleModel(resource));
+    if (meta.filter(Boolean).length)
+      title.append(element("p", "", meta.filter(Boolean).join(" · ")));
+  }
+  const mark = element("span", "resource-mark");
+  mark.append(icon(type));
+  const conflicts = result.conflicts ?? [];
   head.append(
+    mark,
     title,
     element(
       "span",
-      `status ${toneFor(result.status, result.conflicts ?? [])}`,
-      statusText(result.status, result.conflicts ?? []),
+      `status ${toneFor(result.status)}`,
+      matches
+        ? `${matches} coincidencias`
+        : statusText(result.status, conflicts),
     ),
   );
+  card.append(head);
+}
 
-  const body = element("div", "card-body");
-  renderStructuredResource(body, resource);
-
+function renderWarnings(card, result, resource) {
   const truncationLabels = {
     contacts: "Se muestran solo los primeros contactos.",
     vehicles: "Se muestran solo los primeros vehículos.",
     contracts: "Se muestran solo los primeros contratos y anexos.",
+    customerManagements: "Se muestran solo las primeras gestiones.",
   };
-  const truncated = Object.keys(result.truncated ?? {}).filter(
-    (key) => result.truncated[key],
-  );
-  if (truncated.length > 0) {
-    const notice = element("p", "truncation-notice");
-    notice.textContent = truncated
-      .map(
-        (key) => truncationLabels[key] ?? "Algunos resultados son parciales.",
-      )
-      .join(" ");
-    body.append(notice);
+  const notices = new Set();
+  for (const warning of result.warnings ?? []) {
+    if (warning === "contracts_truncated" && result.truncated?.contracts)
+      continue;
+    if (warning === "multiple_customer_matches" && resource.matches?.length)
+      continue;
+    notices.add(
+      warningLabels[warning] ?? "Algunos datos relacionados están incompletos.",
+    );
   }
-
-  if (Array.isArray(result.warnings) && result.warnings.length > 0) {
-    const list = element("ul", "warning-list");
-    for (const warning of result.warnings)
-      list.append(
-        element(
-          "li",
-          "",
-          warningLabels[warning] ??
-            "Algunos datos relacionados están incompletos.",
-        ),
+  for (const [key, value] of Object.entries(result.truncated ?? {})) {
+    if (value)
+      notices.add(truncationLabels[key] ?? "Algunos resultados son parciales.");
+  }
+  const devices =
+    resource.type === "gps" ? [resource] : (resource.installed_gps ?? []);
+  for (const gps of devices) {
+    if (gps.imei_issues || gps.imei_format_valid === false)
+      notices.add(
+        [
+          gps.code,
+          gps.imei_issues || "Formato de IMEI inválido",
+          gps.imei_recommendation,
+        ]
+          .filter(Boolean)
+          .join(" · "),
       );
-    body.append(list);
   }
+  if (notices.size) {
+    const list = element("ul", "warning-list");
+    for (const notice of notices) list.append(element("li", "", notice));
+    card.append(list);
+  }
+}
+
+function renderResult(result) {
+  if (result.status === "not_found" || result.status === "unavailable") {
+    const missing = result.status === "not_found";
+    renderNotice(
+      missing
+        ? "No se encontró un registro con ese dato."
+        : "ERP temporalmente no disponible. Inténtalo nuevamente.",
+      missing ? "" : "error",
+    );
+    return;
+  }
+  clearResults();
+  const card = element("article", "result-card");
+  const resource = result.resource ?? {};
+  renderHeader(card, result, resource);
+  if (!resource.matches?.length) renderOverview(card, resource);
+  renderWarnings(card, result, resource);
 
   if (Array.isArray(result.conflicts) && result.conflicts.length > 0) {
     const details = element("details", "conflict-details");
     details.append(element("summary", "", "Ver detalle del conflicto"));
     const content = element("div", "conflict-content");
     for (const conflict of result.conflicts) {
+      const { type, ...fields } = conflict;
       const block = element("section", "conflict-block");
       block.append(
         element(
           "h3",
           "",
-          conflict.type === "vehicle_assignment"
+          type === "vehicle_assignment"
             ? "Asignación de GPS"
             : "Recurso relacionado",
         ),
       );
-      appendFields(block, conflict);
+      appendFields(block, fields);
       content.append(block);
     }
     details.append(content);
-    body.append(details);
+    card.append(details);
   }
 
+  if (resource.matches?.length) renderMatches(card, resource.matches);
+  else if (!result.warnings?.includes("duplicate_primary_records")) {
+    const body = element("div", "card-body");
+    renderStructuredResource(body, resource);
+    card.append(body);
+  }
+  const footer = element("footer", "result-footer");
   if (result.consulted_at) {
     const date = new Date(result.consulted_at);
     const renderedDate = Number.isNaN(date.valueOf())
@@ -894,11 +1094,18 @@ function renderResult(result) {
           dateStyle: "medium",
           timeStyle: "short",
         }).format(date);
-    if (renderedDate)
-      body.append(element("p", "consulted-at", `Consultado: ${renderedDate}`));
+    if (renderedDate) {
+      const time = element(
+        "p",
+        "consulted-at",
+        `Consultado el ${renderedDate}${result.from_cache ? " · En caché" : ""}`,
+      );
+      time.prepend(icon("clock"));
+      footer.append(time);
+    }
   }
-
-  card.append(head, body);
+  footer.append(newSearchButton());
+  card.append(footer);
   results.append(card);
 }
 
@@ -945,10 +1152,15 @@ function updateCriterion() {
   valueInput.setCustomValidity("");
 }
 
-typeSelect.addEventListener("change", updateCriterion);
+typeSelect.addEventListener("change", () => {
+  clearResults();
+  results.append(emptyState);
+  updateCriterion();
+});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (submitButton.disabled) return;
   const value = valueInput.value.trim();
   if (!value) {
     valueInput.setCustomValidity("Ingresa un dato para buscar.");
@@ -965,6 +1177,8 @@ form.addEventListener("submit", async (event) => {
         ? { type: "gps", value }
         : { type: selectedType, value };
 
+  typeSelect.disabled = true;
+  valueInput.readOnly = true;
   submitButton.disabled = true;
   form.setAttribute("aria-busy", "true");
   renderNotice("Consultando ERPNext…", "loading");
@@ -997,22 +1211,31 @@ form.addEventListener("submit", async (event) => {
         413: "El dato ingresado supera el tamaño permitido.",
         429: "Alcanzaste el límite temporal de consultas. Inténtalo más tarde.",
         502: "ERPNext rechazó la consulta. Contacta al administrador.",
+        503: "Servicio temporalmente no disponible. Inténtalo nuevamente.",
       };
       renderNotice(
         errors[response.status] ??
           "No se pudo completar la consulta. Inténtalo nuevamente.",
         "error",
       );
-      return;
-    }
-    if (!result || typeof result.status !== "string") {
+    } else if (!result || typeof result.status !== "string") {
       renderNotice(
         "La respuesta recibida no tiene un formato válido. Inténtalo nuevamente.",
         "error",
       );
-      return;
+    } else {
+      renderResult(result);
     }
-    renderResult(result);
+    const panel = renderApiRequests(
+      result?.erp_requests,
+      payload,
+      response.status,
+      element,
+    );
+    if (panel) {
+      results.append(panel);
+      results.classList.add("has-api-log");
+    }
   } catch (error) {
     if (error && error.name === "AbortError") {
       renderNotice(
@@ -1028,8 +1251,8 @@ form.addEventListener("submit", async (event) => {
   } finally {
     window.clearTimeout(timeout);
     form.removeAttribute("aria-busy");
+    typeSelect.disabled = false;
+    valueInput.readOnly = false;
     submitButton.disabled = false;
   }
 });
-
-if (emptyState) results.append(emptyState);
